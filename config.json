@@ -1,0 +1,46 @@
+{
+  "app": {
+    "title": "Tirage Protocol",
+    "subtitle": "Sparkling Wine Yeast Culture & Tirage Procedure",
+    "footer": "For professional oenological use only. Use in accordance with current regulations."
+  },
+  "rates": {
+    "yeast_g_per_hL":       10.0,
+    "ne_g_per_hL":           8.0,
+    "na_starter_g_per_hL":   4.04,
+    "na_mult_g_per_hL":     13.47,
+    "na_bottling_g_per_hL": 13.07,
+    "phosphate_g_per_hL":   10.0,
+    "tannin_g_per_hL":       3.01,
+    "zenith_mL_per_hL":    100.0,
+    "adj_dry_g_per_hL":      4.76,
+    "sugar_target_gL":      24.0
+  },
+  "products": {
+    "yeast":       { "name": "Dry Yeast",            "tds": "10 g/hL — handbook rate" },
+    "ne":          { "name": "Nutriferm Energy",      "tds": "TDS range 10-20 g/hL; used here as rehydration medium" },
+    "na_starter":  { "name": "Nutriferm Advance",     "tds": "Starter addition (per hL full wine volume)" },
+    "na_mult":     { "name": "Nutriferm Advance",     "tds": "Multiplication addition" },
+    "na_bottling": { "name": "Nutriferm Advance",     "tds": "Tirage addition; TDS range 20-40 g/hL" },
+    "phosphate":   { "name": "Phosphate Compose",     "tds": "TDS range 5-10 g/hL secondary ferm, max 12 g/hL" },
+    "tannin":      { "name": "Tanin Tirage Poudre",   "tds": "TDS range 1-3 g/hL; at maximum" },
+    "zenith":      { "name": "Zenith Perlage",        "tds": "EU max 100 mL/hL; add before yeast, wine must be protein-stable" },
+    "adj":         { "name": "Adjuvant MC",           "tds": "4% w/v suspension; max 4.8 g/hL dry powder; add before yeast" }
+  },
+  "adjuvant": {
+    "concentration_pct": 4.0,
+    "buffer_pct":        15.0,
+    "rest_hours_min":    48,
+    "rest_hours_max":    72
+  },
+  "schedule": {
+    "tirage_offsets_min": {
+      "setup":     -65,
+      "prepare":   -50,
+      "add_tank":  -30,
+      "yeast":     -15,
+      "bottle":      0
+    },
+    "zenith_day4_offset_min": 15
+  }
+}

@@ -1,0 +1,524 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Tirage Protocol</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+<style>
+*, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+:root {
+  --blue:#185FA5; --blue-lt:#E6F1FB; --blue-dk:#0C447C;
+  --border:#D3D1C7; --bg:#F9F8F6; --card:#fff;
+  --text:#1a1a1a; --muted:#666;
+  --radius:10px;
+}
+body { font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif; background:var(--bg); color:var(--text); min-height:100vh; display:flex; flex-direction:column; align-items:center; padding:2.5rem 1rem; }
+h1 { font-size:22px; font-weight:600; margin-bottom:4px; }
+.sub { font-size:14px; color:var(--muted); margin-bottom:2rem; }
+.form-card { background:var(--card); border:1px solid var(--border); border-radius:var(--radius); padding:2rem; width:100%; max-width:460px; }
+.form-title { font-size:11px; font-weight:600; letter-spacing:.07em; text-transform:uppercase; color:var(--muted); margin-bottom:1.25rem; }
+.field { display:flex; flex-direction:column; gap:5px; margin-bottom:1.1rem; }
+.field:last-of-type { margin-bottom:0; }
+label { font-size:13px; color:var(--muted); }
+.input-row { display:flex; align-items:center; gap:8px; }
+input[type=number],input[type=date],input[type=time],input[type=text] {
+  border:1px solid var(--border); border-radius:7px; padding:9px 12px;
+  font-size:15px; background:#fff; color:var(--text); outline:none; transition:border-color .15s;
+}
+input:focus { border-color:var(--blue); }
+input[type=number] { width:120px; }
+input[type=date]   { width:180px; }
+input[type=time]   { width:140px; }
+input[type=text]   { width:100%; }
+.unit { font-size:13px; color:var(--muted); }
+.btn { width:100%; padding:12px; margin-top:1.5rem; background:var(--blue); color:#fff; border:none; border-radius:8px; font-size:15px; font-weight:600; cursor:pointer; transition:background .15s,transform .1s; }
+.btn:hover  { background:var(--blue-dk); }
+.btn:active { transform:scale(.98); }
+.btn:disabled { background:#aaa; cursor:not-allowed; }
+.status { font-size:13px; color:var(--muted); text-align:center; margin-top:.75rem; min-height:20px; }
+.status.err { color:#c0392b; }
+footer { margin-top:3rem; font-size:12px; color:#bbb; text-align:center; }
+</style>
+</head>
+<body>
+
+<h1 id="appTitle">Tirage Protocol</h1>
+<p class="sub" id="appSubtitle">Sparkling wine yeast culture &amp; tirage procedure</p>
+
+<div class="form-card">
+  <div class="form-title">Batch parameters</div>
+  <div class="field">
+    <label for="lotName">Wine lot name</label>
+    <div class="input-row"><input type="text" id="lotName" placeholder="e.g. Pinot Noir 2024 — Lot 3" autocomplete="off"></div>
+  </div>
+  <div class="field">
+    <label for="vol">Wine volume</label>
+    <div class="input-row">
+      <input type="number" id="vol" value="526" min="1" step="1">
+      <span class="unit">gallons</span>
+    </div>
+  </div>
+  <div class="field">
+    <label for="glucfruc">Gluc + fruc result</label>
+    <div class="input-row">
+      <input type="number" id="glucfruc" value="2.4" min="0" step="0.1">
+      <span class="unit">g/L</span>
+    </div>
+  </div>
+  <div class="field">
+    <label for="bottleDate">Bottling start date</label>
+    <div class="input-row"><input type="date" id="bottleDate"></div>
+  </div>
+  <div class="field">
+    <label for="bottleTime">Bottling start time</label>
+    <div class="input-row"><input type="time" id="bottleTime" value="09:00"></div>
+  </div>
+  <button class="btn" id="genBtn" onclick="generatePDF()">Generate Protocol PDF</button>
+  <div class="status" id="status"></div>
+</div>
+
+<footer id="appFooter">For professional oenological use only &middot; Use in accordance with current regulations</footer>
+
+<script>
+// ── Config ────────────────────────────────────────────────────────────────────
+let CFG = null;
+
+async function loadConfig(){
+  try {
+    const res = await fetch('config.json?v=' + Date.now());
+    CFG = await res.json();
+    document.getElementById('appTitle').textContent    = CFG.app.title;
+    document.getElementById('appSubtitle').textContent = CFG.app.subtitle;
+    document.getElementById('appFooter').textContent   = CFG.app.footer;
+    document.title = CFG.app.title;
+  } catch(e) {
+    document.getElementById('status').className = 'status err';
+    document.getElementById('status').textContent = 'Failed to load config.json — check the file exists.';
+    throw e;
+  }
+}
+
+// ── Default date = next weekday ───────────────────────────────────────────────
+(function(){
+  const pad=n=>String(n).padStart(2,'0');
+  const d=new Date(); d.setDate(d.getDate()+((5-d.getDay()+7)%7||7));
+  document.getElementById('bottleDate').value=`${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}`;
+  loadConfig();
+})();
+
+// ── Helpers ───────────────────────────────────────────────────────────────────
+function fmt(n,d=1){return Number(n.toFixed(d)).toLocaleString('en-US');}
+function fmtI(n){return Math.round(n).toLocaleString('en-US');}
+function subBD(dt,n){let d=new Date(dt),a=0;while(a<n){d.setDate(d.getDate()-1);if(d.getDay()!==0&&d.getDay()!==6)a++;}return d;}
+function calDays(a,b){return Math.round((b-a)/86400000);}
+function setHM(dt,h,m=0){let d=new Date(dt);d.setHours(h,m,0,0);return d;}
+function addMin(dt,m){return new Date(dt.getTime()+m*60000);}
+function fmtDate(d){return d.toLocaleDateString('en-US',{weekday:'short',month:'short',day:'numeric'});}
+function fmtTime(d){return d.toLocaleTimeString('en-US',{hour:'numeric',minute:'2-digit',hour12:true});}
+function titleCase(s){return s.replace(/\b\w/g,c=>c.toUpperCase());}
+
+function adjStartDay(b){
+  const dow=b.getDay(); let d=new Date(b);
+  if(dow===2){d.setDate(d.getDate()-4);}
+  else{d.setDate(d.getDate()-3);if(d.getDay()===6)d.setDate(d.getDate()+2);if(d.getDay()===0)d.setDate(d.getDate()+1);}
+  return d;
+}
+
+// ── Calculations (driven entirely by CFG) ─────────────────────────────────────
+function calcQ(volGal, glucFruc){
+  const R = CFG.rates;
+  const volL=volGal*3.78541, volhL=volL/100;
+
+  const yeast      = volhL * R.yeast_g_per_hL;
+  const ne         = volhL * R.ne_g_per_hL;
+  const na_s       = volhL * R.na_starter_g_per_hL;
+  const na_m       = volhL * R.na_mult_g_per_hL;
+  const na_b       = volhL * R.na_bottling_g_per_hL;
+  const phosphate  = volhL * R.phosphate_g_per_hL;
+  const tannin     = volhL * R.tannin_g_per_hL;
+  const zenith     = volhL * R.zenith_mL_per_hL;
+  const adjDryG    = volhL * R.adj_dry_g_per_hL;
+  const adjSuspML  = adjDryG / (CFG.adjuvant.concentration_pct / 100);
+  const adjBatchML = Math.ceil((adjSuspML * (1 + CFG.adjuvant.buffer_pct/100)) / 100) * 100;
+  const adjPowderG = adjBatchML * (CFG.adjuvant.concentration_pct / 100);
+  const adjWater1  = adjBatchML * 0.80;
+  const adjWater2  = adjBatchML - adjWater1;
+
+  const sugarAdd   = (R.sugar_target_gL - glucFruc) * volL;
+  const sugarKg    = sugarAdd / 1000;
+
+  const waterRehydL        = volL * 0.001;
+  const starterBaseWineL   = volL * 0.001;
+  const starterSugarG      = (995.455/19.9113) * volhL;
+  const starterSugarWaterL = starterSugarG / 735.0;
+  const multBaseWineL      = volL * (65.71/1991.13);
+  const multWaterL         = volL * (13.94/1991.13);
+  const multSugarG         = (6968.185/19.9113) * volhL;
+  const multSugarWineL     = multSugarG / 729.0;
+
+  const totalNA        = na_s + na_m + na_b;
+  const totalSugarG    = starterSugarG + multSugarG + sugarAdd;
+  const totalBaseWineL = starterBaseWineL + multBaseWineL + multSugarWineL;
+  const totalWaterL    = waterRehydL + starterSugarWaterL + multWaterL + (adjBatchML/1000);
+
+  return {volL,volhL,yeast,ne,na_s,na_m,na_b,phosphate,tannin,zenith,
+          adjDryG,adjSuspML,adjBatchML,adjPowderG,adjWater1,adjWater2,
+          sugarAdd,sugarKg,
+          waterRehydL,starterBaseWineL,starterSugarG,starterSugarWaterL,
+          multBaseWineL,multWaterL,multSugarG,multSugarWineL,
+          totalNA,totalSugarG,totalBaseWineL,totalWaterL};
+}
+
+function buildSteps(q, bottleDay){
+  const OFF = CFG.schedule.tirage_offsets_min;
+  const {yeast,ne,na_s,na_m,na_b,phosphate,tannin,zenith,
+         adjSuspML,adjBatchML,adjPowderG,adjWater1,adjWater2,
+         sugarAdd,sugarKg,
+         waterRehydL,starterBaseWineL,starterSugarG,starterSugarWaterL,
+         multBaseWineL,multWaterL,multSugarG,multSugarWineL} = q;
+
+  const day1=subBD(bottleDay,4), day2=subBD(bottleDay,3);
+  const day3=subBD(bottleDay,2), day4=subBD(bottleDay,1);
+  const adjDay    = adjStartDay(bottleDay);
+  const adjHrs    = calDays(adjDay, bottleDay) * 24;
+  const weekendGap= calDays(day3, day4) > 1;
+  const bottleStart = new Date(bottleDay);
+
+  const steps = [
+    // ── Rehydration ──────────────────────────────────────────────────────────
+    {ts:setHM(day1,9,0),            phase:'Rehydration',   pc:'blue',
+     text:`Begin rehydration. Heat ${fmt(waterRehydL*1000,0)} mL water to 43C / 110F. Add ${fmt(ne,1)} g yeast nutrient (Nutriferm Energy) and stir to dissolve. Allow to stand until temperature drops to 35C / 95F, approximately 15-20 min.`},
+    {ts:addMin(setHM(day1,9,0),20), phase:'Rehydration',   pc:'blue',
+     text:`When temp reaches 35C / 95F, slowly and evenly sprinkle ${fmt(yeast,1)} g dry yeast onto the surface while stirring gently. Disperse all clumps.`},
+    {ts:addMin(setHM(day1,9,0),35), phase:'Rehydration',   pc:'blue',
+     text:`Allow suspension to stand 15 min, then stir gently. Proceed directly to starter build.`},
+
+    // ── Starter Build ────────────────────────────────────────────────────────
+    {ts:addMin(setHM(day1,9,0),40), phase:'Starter Build', pc:'teal',
+     text:`Build starter. Combine in sanitized vessel: all rehydrated yeast, ${fmt(starterBaseWineL*1000,0)} mL base wine, ${fmt(starterSugarG,1)} g sugar dissolved in ${fmt(starterSugarWaterL*1000,0)} mL water (500 g/L liqueur), and ${fmt(na_s,1)} g yeast nutrient (Nutriferm Advance). Stir gently.`},
+    {ts:addMin(setHM(day1,9,0),45), phase:'Starter Build', pc:'teal', density:true,
+     text:`Measure and record initial density. Expect approximately 5.8 Brix as reference. Maintain at 20C / 68F.`},
+    {ts:setHM(day1,16,0),           phase:'Starter Build', pc:'teal', density:true,
+     text:`Density check — afternoon. Stir gently and record Brix. Density should be falling. Continue monitoring every approximately 12 hours.`},
+    {ts:setHM(day2,9,0),            phase:'Starter Build', pc:'teal', density:true,
+     text:`Density check — morning. Once below 4.2 Brix, proceed immediately to multiplication. If not yet ready, continue monitoring every few hours.`},
+
+    // ── Adjuvant MC ──────────────────────────────────────────────────────────
+    {ts:setHM(adjDay,9,0),           phase:'Adjuvant MC',  pc:'purple',
+     text:`Begin clarifier suspension. Add ${fmt(adjWater1,0)} mL cold drinkable water to a clean vessel. Begin stirring.`},
+    {ts:addMin(setHM(adjDay,9,0),5), phase:'Adjuvant MC',  pc:'purple',
+     text:`Slowly sprinkle ${fmt(adjPowderG,1)} g clarifier powder (Adjuvant MC) onto the water surface while stirring continuously. Stir for 1 full hour.`},
+    {ts:addMin(setHM(adjDay,9,0),65),phase:'Adjuvant MC',  pc:'purple',
+     text:`After 1 hour of stirring, stop stirrer. Add ${fmt(adjWater2,0)} mL water to reach ${fmt(adjBatchML,0)} mL total. Stir 5 min, then cover vessel.`},
+    {ts:addMin(setHM(adjDay,9,0),70),phase:'Adjuvant MC',  pc:'purple',
+     text:`Allow suspension to rest undisturbed for ${adjHrs} hours. Do not use before rest is complete. Restart stirring before use on bottling day. You will add ${fmt(adjSuspML,0)} mL of this suspension to the wine at tirage.`},
+
+    // ── Multiplication ───────────────────────────────────────────────────────
+    {ts:setHM(day2,9,30),            phase:'Multiplication',pc:'amber',
+     text:`Begin multiplication (confirm starter is below 4.2 Brix first). Combine: starter culture, ${fmt(multBaseWineL,1)} L base wine, ${fmt(multWaterL,1)} L water, and ${fmt(multSugarG,1)} g sugar dissolved in ${fmt(multSugarWineL,1)} L base wine. Add ${fmt(na_m,1)} g yeast nutrient (Nutriferm Advance). Maintain 20C / 68F.`},
+    {ts:addMin(setHM(day2,9,30),15), phase:'Multiplication',pc:'amber', density:true,
+     text:`Record initial density. Expected drop: 2.5-3 Brix/day in full activity.`},
+    {ts:setHM(day2,16,30),           phase:'Multiplication',pc:'amber', density:true,
+     text:`Evening stir — stir with splashing. Record density.`},
+    {ts:setHM(day3,9,0),             phase:'Multiplication',pc:'amber', density:true,
+     text:`Morning stir — stir with splashing. Record density.`},
+    {ts:setHM(day3,16,30),           phase:'Multiplication',pc:'amber', density:true,
+     text:weekendGap
+       ?`Evening stir. Record density. If near or at 0 Brix, add a small amount of sugar now to carry the culture safely through the weekend without going negative.`
+       :`Evening stir. Record density. Confirm 2.5-3 Brix/day drop rate.`},
+    {ts:setHM(day4,9,0),             phase:'Multiplication',pc:'amber', density:true,
+     text:`Morning stir — stir with splashing. Record density. Culture is ready when approximately 0 Brix.`},
+    {ts:addMin(setHM(day4,9,0),CFG.schedule.zenith_day4_offset_min), phase:'Tirage', pc:'pink',
+     text:`Add Zenith Perlage to wine tank. Measure ${fmt(zenith,0)} mL Zenith Perlage and add to the base wine while recirculating or stirring for even distribution. This addition is made the day before tirage to allow full homogenization before the yeast culture is added.`},
+    {ts:setHM(day4,13,0),            phase:'Multiplication',pc:'amber', density:true,
+     text:`Midday check. If at or near 0 Brix and bottling is tomorrow, maintain with gentle stir. If below 0 Brix, add a small amount of sugar to keep yeast active.`},
+    {ts:setHM(day4,15,0),            phase:'Multiplication',pc:'amber',
+     text:`Pre-bottling microscopic check. Confirm cell count 50-70 million cells/mL (5-7 x 10^7 cells/mL) with cells actively dividing. Do not proceed to tirage without this confirmation.`},
+
+    // ── Tirage ───────────────────────────────────────────────────────────────
+    {ts:addMin(bottleStart,OFF.setup),   phase:'Tirage', pc:'pink',
+     text:`Bottling day setup. Confirm wine is chilled (max 12C / 54F). Restart stirring on clarifier suspension and yeast culture.`},
+    {ts:addMin(bottleStart,OFF.prepare), phase:'Tirage', pc:'pink',
+     text:`Prepare all tirage additions in separate vessels: (1) dissolve ${fmtI(sugarAdd)} g sugar (${fmt(sugarKg,3)} kg) in a small volume of wine; (2) dissolve ${fmt(phosphate,1)} g Phosphate Compose in a small volume of wine (approx. ${fmt(phosphate/100,2)} L); (3) dissolve ${fmt(tannin,1)} g tirage tannin (Tanin Tirage Poudre) in a small volume of base wine; (4) dissolve ${fmt(na_b,1)} g yeast nutrient (Nutriferm Advance) in water; (5) measure out ${fmt(adjSuspML,0)} mL clarifier suspension (Adjuvant MC) — stir before measuring.`},
+    {ts:addMin(bottleStart,OFF.add_tank),phase:'Tirage', pc:'pink',
+     text:'Add to tank in order — mix thoroughly and allow full homogenization after each before proceeding. Do not add yeast yet.',
+     checklist:[
+       `Sugar solution (${fmtI(sugarAdd)} g / ${fmt(sugarKg,3)} kg dissolved in wine)`,
+       `Phosphate Compose solution (${fmt(phosphate,1)} g dissolved in wine)`,
+       `Tanin Tirage Poudre solution (${fmt(tannin,1)} g dissolved in base wine)`,
+       `Nutriferm Advance solution (${fmt(na_b,1)} g dissolved in water)`,
+       `Adjuvant MC clarifier suspension (${fmt(adjSuspML,0)} mL — stir before measuring)`,
+     ]},
+    {ts:addMin(bottleStart,OFF.yeast),   phase:'Tirage', pc:'pink',
+     text:`Add yeast culture to tank. This is the final addition. Maintain constant agitation throughout.`},
+    {ts:addMin(bottleStart,OFF.bottle),  phase:'Tirage', pc:'pink',
+     text:`Begin bottling. Maintain continuous tank agitation for the entire bottling run. Monitor fill levels and crown cap integrity throughout.`},
+  ];
+
+  steps.sort((a,b) => a.ts - b.ts);
+  return steps;
+}
+
+// ── PDF phase colors ──────────────────────────────────────────────────────────
+const PC={
+  blue:   {bg:[230,241,251], dk:[12,68,124]},
+  teal:   {bg:[225,245,238], dk:[8,80,65]},
+  purple: {bg:[238,237,254], dk:[38,33,92]},
+  amber:  {bg:[250,238,218], dk:[99,56,6]},
+  pink:   {bg:[251,234,240], dk:[75,21,40]},
+};
+
+// ── PDF generation ────────────────────────────────────────────────────────────
+function generatePDF(){
+  if(!CFG){ alert('Config not loaded yet — please wait a moment and try again.'); return; }
+  const btn=document.getElementById('genBtn'), status=document.getElementById('status');
+  status.className='status'; status.textContent='Generating...'; btn.disabled=true;
+  try{
+    const lotName  = document.getElementById('lotName').value.trim();
+    const volGal   = parseFloat(document.getElementById('vol').value)||526;
+    const glucFruc = parseFloat(document.getElementById('glucfruc').value)||0;
+    const dateStr  = document.getElementById('bottleDate').value;
+    const timeStr  = document.getElementById('bottleTime').value||'09:00';
+    if(!dateStr) throw new Error('Please enter a bottling date.');
+
+    const [bY,bM,bD] = dateStr.split('-').map(Number);
+    const [bH,bMin]  = timeStr.split(':').map(Number);
+    const bottleDay  = new Date(bY,bM-1,bD,bH,bMin,0,0);
+    const dow        = bottleDay.getDay();
+
+    const day3   = subBD(bottleDay,2), day4 = subBD(bottleDay,1);
+    const adjDay = adjStartDay(bottleDay);
+    const adjHrs = calDays(adjDay,bottleDay)*24;
+    const isTue  = dow===2, wkGap = calDays(day3,day4)>1;
+
+    const q     = calcQ(volGal,glucFruc);
+    const steps = buildSteps(q,bottleDay);
+
+    const {jsPDF} = window.jspdf;
+    const doc = new jsPDF({unit:'pt',format:'letter'});
+
+    const W=612, H=792, ML=40, MR=40, MT=45, CW=W-ML-MR;
+    const COL_TIME=24, COL_BADGE=104, BADGE_W=76, BADGE_H=13;
+    const COL_BODY=COL_BADGE+BADGE_W+8;
+    const BODY_W=CW-COL_BODY-4;
+    const WRITE_W=85;
+
+    const DARK=[26,26,26], MUTED=[100,100,100], BORDER=[211,209,199];
+    const WHITE=[255,255,255], LTGRAY=[245,244,242];
+    const WARN_BG=[255,248,230], WARN_TX=[122,80,0];
+    const BLUE=[24,95,165], BLUE_LT=[230,241,251];
+
+    let y=MT;
+
+    function drawColHdr(){
+      doc.setFillColor(232,231,228); doc.rect(ML,y,CW,16,'F');
+      doc.setFont('helvetica','bold'); doc.setFontSize(7); doc.setTextColor(...MUTED);
+      doc.text('Time',  ML+COL_TIME,  y+11);
+      doc.text('Phase', ML+COL_BADGE, y+11);
+      doc.text('Step',  ML+COL_BODY,  y+11);
+      doc.setDrawColor(...BORDER); doc.setLineWidth(0.5); doc.line(ML,y+16,ML+CW,y+16);
+      y+=16;
+    }
+
+    function needSpace(h){
+      if(y+h>H-50){ doc.addPage(); y=MT; drawColHdr(); }
+    }
+
+    // ── Header ───────────────────────────────────────────────────────────────
+    const hdrH=lotName?82:70;
+    doc.setFillColor(248,247,245); doc.rect(0,0,W,hdrH,'F');
+    if(lotName){
+      doc.setFont('helvetica','bold'); doc.setFontSize(20); doc.setTextColor(...DARK);
+      doc.text(lotName, ML, 30);
+      doc.setFont('helvetica','normal'); doc.setFontSize(11); doc.setTextColor(...MUTED);
+      doc.text(`${CFG.app.title} — ${CFG.app.subtitle}`, ML, 48);
+      doc.setFontSize(9);
+      doc.text(`Generated ${new Date().toLocaleDateString('en-US',{month:'long',day:'numeric',year:'numeric'})}`, W-MR, 30, {align:'right'});
+      doc.text(`Bottling: ${fmtDate(bottleDay)} at ${fmtTime(bottleDay)}`, W-MR, 48, {align:'right'});
+    } else {
+      doc.setFont('helvetica','bold'); doc.setFontSize(18); doc.setTextColor(...DARK);
+      doc.text(CFG.app.title, ML, 32);
+      doc.setFont('helvetica','normal'); doc.setFontSize(10); doc.setTextColor(...MUTED);
+      doc.text(CFG.app.subtitle, ML, 48);
+      doc.setFontSize(9);
+      doc.text(`Generated ${new Date().toLocaleDateString('en-US',{month:'long',day:'numeric',year:'numeric'})}`, W-MR, 32, {align:'right'});
+      doc.text(`Bottling: ${fmtDate(bottleDay)} at ${fmtTime(bottleDay)}`, W-MR, 48, {align:'right'});
+    }
+    doc.setDrawColor(...BORDER); doc.setLineWidth(0.5); doc.line(0,hdrH-1,W,hdrH-1);
+    y=hdrH+12;
+
+    // ── Batch summary ─────────────────────────────────────────────────────────
+    const metrics=[
+      ['Wine Volume',    `${fmtI(volGal)} gal`,   `${fmt(q.volhL,2)} hL / ${fmt(q.volL,0)} L`],
+      ['Gluc + Fruc',   `${fmt(glucFruc,1)} g/L`, 'Target 24.0 g/L total'],
+      ['Sugar Addition', `${fmt(q.sugarKg,2)} kg`, `${fmtI(q.sugarAdd)} g total`],
+      ['Bottling',        fmtDate(bottleDay),       fmtTime(bottleDay)],
+    ];
+    const bw=(CW-9)/4;
+    metrics.forEach((m,i)=>{
+      const bx=ML+i*(bw+3);
+      doc.setFillColor(...LTGRAY); doc.roundedRect(bx,y,bw,46,4,4,'F');
+      doc.setFont('helvetica','normal'); doc.setFontSize(7); doc.setTextColor(...MUTED);
+      doc.text(m[0].toUpperCase(), bx+7, y+12);
+      doc.setFont('helvetica','bold'); doc.setFontSize(11.5); doc.setTextColor(...DARK);
+      doc.text(m[1], bx+7, y+27);
+      doc.setFont('helvetica','normal'); doc.setFontSize(7.5); doc.setTextColor(...MUTED);
+      doc.text(m[2], bx+7, y+38);
+    });
+    y+=58;
+
+    // ── Warning banner ────────────────────────────────────────────────────────
+    if(isTue||wkGap){
+      const warns=[];
+      if(isTue){
+        warns.push(`Adjuvant MC rest: scheduled ${adjHrs} hr before bottling (Friday prior). Monday start gives only 24 hr — below the 48 hr minimum. Friday is the only viable workday option for Tuesday bottling.`);
+        warns.push(`Weekend stir gap: multiplication Day 3 is Friday, Day 4 is Monday (approx. 64 hr gap). If density nears 0 Brix on Friday evening, add sugar before leaving to prevent the culture going negative over the weekend.`);
+      } else if(wkGap){
+        warns.push(`Weekend stir gap: ${calDays(day3,day4)*24} hr between Day 3 evening stir (${fmtDate(day3)}) and Day 4 morning (${fmtDate(day4)}). Add sugar on Day 3 evening if near 0 Brix.`);
+      }
+      const wH=warns.length*22+18;
+      if(y+wH+8>H-50){doc.addPage();y=MT;}
+      doc.setFillColor(...WARN_BG); doc.setDrawColor(...[240,192,64]); doc.setLineWidth(0.5);
+      doc.roundedRect(ML,y,CW,wH,4,4,'FD');
+      doc.setFont('helvetica','bold'); doc.setFontSize(8); doc.setTextColor(...WARN_TX);
+      doc.text(`Scheduling Note — ${['Sun','Mon','Tue','Wed','Thu','Fri','Sat'][dow]} Bottling`, ML+9, y+12);
+      doc.setFont('helvetica','normal'); doc.setFontSize(7.5);
+      warns.forEach((w,i)=>{
+        const lines=doc.splitTextToSize(`• ${w}`, CW-18);
+        lines.forEach((l,li)=>doc.text(l, ML+9, y+22+i*20+li*10));
+      });
+      y+=wH+10;
+    }
+
+    // ── Materials Checklist ───────────────────────────────────────────────────
+    needSpace(180);
+    doc.setFont('helvetica','bold'); doc.setFontSize(9); doc.setTextColor(...BLUE);
+    doc.text('Materials Checklist', ML, y+10);
+    doc.setDrawColor(...BLUE_LT); doc.setLineWidth(0.5); doc.line(ML,y+13,ML+CW,y+13);
+    y+=20;
+
+    const P = CFG.products;
+    const supplies=[
+      [P.yeast.name,      fmt(q.yeast,1),           'g',   ''],
+      [P.ne.name,         fmt(q.ne,1),               'g',   'rehydration nutrient'],
+      [P.na_starter.name, fmt(q.totalNA,1),          'g',   `starter ${fmt(q.na_s,1)} g  /  mult ${fmt(q.na_m,1)} g  /  tirage ${fmt(q.na_b,1)} g`],
+      [P.phosphate.name,  fmt(q.phosphate,1),        'g',   P.phosphate.tds],
+      [P.tannin.name,     fmt(q.tannin,1),           'g',   P.tannin.tds],
+      [P.zenith.name,     fmt(q.zenith,0),           'mL',  `100 mL/hL EU max — add day before, wine must be protein-stable`],
+      [P.adj.name,        fmt(q.adjPowderG,1),       'g',   `for ${fmt(q.adjBatchML,0)} mL suspension; add ${fmt(q.adjSuspML,0)} mL to wine`],
+      ['Sugar (Total)',   fmt(q.totalSugarG/1000,3), 'kg',  `starter ${fmt(q.starterSugarG,0)} g  /  mult ${fmt(q.multSugarG,0)} g  /  tirage ${fmt(q.sugarAdd,0)} g`],
+      ['Base Wine',       fmt(q.totalBaseWineL,2),   'L',   `starter ${fmt(q.starterBaseWineL*1000,0)} mL  /  mult ${fmt(q.multBaseWineL,1)} L  /  mult sugar ${fmt(q.multSugarWineL,1)} L`],
+      ['Water',           fmt(q.totalWaterL,2),      'L',   `rehydration ${fmt(q.waterRehydL*1000,0)} mL  /  starter ${fmt(q.starterSugarWaterL*1000,0)} mL  /  mult ${fmt(q.multWaterL,1)} L  /  adjuvant ${fmt(q.adjBatchML/1000,2)} L`],
+    ];
+
+    const colW=(CW-8)/2;
+    supplies.forEach((s,i)=>{
+      const col=i%2, row=Math.floor(i/2);
+      const sx=ML+col*(colW+8), sy=y+row*32;
+      doc.setFillColor(...(row%2===0?LTGRAY:WHITE));
+      doc.rect(sx,sy,colW,30,'F');
+      doc.setDrawColor(...BORDER); doc.setLineWidth(0.3); doc.rect(sx,sy,colW,30);
+      doc.setDrawColor(...BORDER); doc.setLineWidth(0.5); doc.rect(sx+5,sy+9,11,11);
+      doc.setFont('helvetica','bold'); doc.setFontSize(9); doc.setTextColor(...DARK);
+      doc.text(`${s[1]} ${s[2]}`, sx+22, sy+13);
+      doc.setFont('helvetica','normal'); doc.setFontSize(8); doc.setTextColor(...MUTED);
+      doc.text(s[0], sx+22, sy+23);
+      if(s[3]){
+        doc.setFontSize(6.5); doc.setTextColor(...[170,168,162]);
+        const nl=doc.splitTextToSize(s[3],colW-26);
+        doc.text(nl[0]||'', sx+22, sy+30.5);
+      }
+    });
+    y+=Math.ceil(supplies.length/2)*32+14;
+
+    // ── Procedure ─────────────────────────────────────────────────────────────
+    needSpace(30);
+    doc.setFont('helvetica','bold'); doc.setFontSize(9); doc.setTextColor(...BLUE);
+    doc.text('Procedure', ML, y+10);
+    doc.setDrawColor(...BLUE_LT); doc.setLineWidth(0.5); doc.line(ML,y+13,ML+CW,y+13);
+    y+=20;
+    drawColHdr();
+
+    steps.forEach((s,idx)=>{
+      const pc=PC[s.pc];
+      doc.setFont('helvetica','normal'); doc.setFontSize(8.5); doc.setTextColor(...DARK);
+      const lines=doc.splitTextToSize(s.text, BODY_W);
+      const extraH  = s.density  ? 14 : 0;
+      const checkH  = s.checklist? (s.checklist.length*16+6) : 0;
+      const rowH    = Math.max(32, lines.length*11+14+extraH+checkH);
+
+      needSpace(rowH);
+
+      doc.setFillColor(...(idx%2===0?WHITE:LTGRAY));
+      doc.rect(ML,y,CW,rowH,'F');
+
+      doc.setDrawColor(...BORDER); doc.setLineWidth(0.5);
+      doc.rect(ML+5, y+(rowH-11)/2, 11, 11);
+
+      doc.setFont('helvetica','bold'); doc.setFontSize(8); doc.setTextColor(...MUTED);
+      doc.text(fmtTime(s.ts), ML+COL_TIME, y+13);
+      doc.setFont('helvetica','normal'); doc.setFontSize(7); doc.setTextColor(...MUTED);
+      doc.text(fmtDate(s.ts), ML+COL_TIME, y+22);
+
+      const badgeX=ML+COL_BADGE, badgeY=y+(rowH-BADGE_H)/2;
+      doc.setFillColor(...pc.bg);
+      doc.roundedRect(badgeX,badgeY,BADGE_W,BADGE_H,3,3,'F');
+      doc.setFont('helvetica','bold'); doc.setFontSize(7); doc.setTextColor(...pc.dk);
+      doc.text(titleCase(s.phase), badgeX+BADGE_W/2, badgeY+8.5, {align:'center'});
+
+      doc.setFont('helvetica','normal'); doc.setFontSize(8.5); doc.setTextColor(...DARK);
+      lines.forEach((l,li)=>doc.text(l, ML+COL_BODY, y+13+li*11));
+
+      if(s.density){
+        const lineY=y+13+lines.length*11+5;
+        doc.setFont('helvetica','normal'); doc.setFontSize(7.5); doc.setTextColor(...MUTED);
+        doc.text('Brix:', ML+COL_BODY, lineY);
+        doc.setDrawColor(...[180,178,170]); doc.setLineWidth(0.5);
+        doc.line(ML+COL_BODY+22, lineY+1, ML+COL_BODY+22+WRITE_W, lineY+1);
+        doc.text('Notes:', ML+COL_BODY+22+WRITE_W+8, lineY);
+        doc.line(ML+COL_BODY+22+WRITE_W+36, lineY+1, ML+CW-4, lineY+1);
+      }
+
+      if(s.checklist){
+        let cy=y+13+lines.length*11+(s.density?14:0)+4;
+        s.checklist.forEach((item,ci)=>{
+          const ix=ML+COL_BODY+6;
+          doc.setFillColor(...(ci%2===0?[252,251,249]:pc.bg.map(v=>Math.round(v+(255-v)*0.7))));
+          doc.rect(ix-4, cy-1, CW-(ix-ML)+4-4, 14, 'F');
+          doc.setDrawColor(...pc.dk); doc.setLineWidth(0.4);
+          doc.rect(ix, cy+1, 9, 9);
+          doc.setFont('helvetica','normal'); doc.setFontSize(8); doc.setTextColor(...DARK);
+          doc.text(item, ix+14, cy+9);
+          cy+=16;
+        });
+      }
+
+      doc.setDrawColor(...BORDER); doc.setLineWidth(0.3);
+      doc.line(ML, y+rowH, ML+CW, y+rowH);
+      y+=rowH;
+    });
+
+    // ── Page footers ──────────────────────────────────────────────────────────
+    const total=doc.getNumberOfPages();
+    for(let i=1;i<=total;i++){
+      doc.setPage(i);
+      doc.setFont('helvetica','normal'); doc.setFontSize(7.5); doc.setTextColor(...MUTED);
+      doc.text(CFG.app.footer, ML, H-18);
+      doc.text(`Page ${i} of ${total}`, W-MR, H-18, {align:'right'});
+      doc.setDrawColor(...BORDER); doc.setLineWidth(0.5); doc.line(ML, H-26, W-MR, H-26);
+    }
+
+    const safeName=lotName?lotName.replace(/[^a-z0-9]/gi,'_').toLowerCase()+'_':'';
+    doc.save(`tirage_protocol_${safeName}${dateStr}.pdf`);
+    status.textContent=`Downloaded: tirage_protocol_${safeName}${dateStr}.pdf`;
+
+  }catch(e){
+    status.className='status err'; status.textContent=e.message||'An error occurred.';
+  }finally{
+    btn.disabled=false;
+  }
+}
+</script>
+</body>
+</html>
